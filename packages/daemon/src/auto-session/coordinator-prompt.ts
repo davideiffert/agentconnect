@@ -410,7 +410,7 @@ export function renderCoordinatorBatch(
   const blocks = messages.map((message) =>
     message.report
       ? `<report id="${message.id}"${aboutAttrs(message)}>\n${framed(message.text)}\n</report>`
-      : `<message id="${message.id}" from="${message.from}" mentions-you="${message.mentionsYou ? 'yes' : 'no'}"` +
+      : `<message id="${message.id}" from="${attr(message.from)}" mentions-you="${message.mentionsYou ? 'yes' : 'no'}"` +
         `${message.mentions?.length ? ` mentions="${attr(message.mentions.join(', '))}"` : ''}` +
         `${message.thread ? ` thread="${message.thread}"` : ''}>\n${framed(message.text)}\n</message>`
   )
