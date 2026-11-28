@@ -17074,15 +17074,25 @@ export class Daemon {
         this.readThreadForCoordinator(entry.agentId, channel, thread, beforeId, integrationId),
       warn: (message) => this.log.warn(`coordinator ${key}: ${message}`)
     })
+    // Name each Slack person beside their id, so the coordinator never guesses who is speaking.
+    const people = await this.store.getDisplayNames([
+      ...messages.map((message) => message.msg.sender.id),
+      ...threads.flatMap((thread) => thread.earlier.map((row) => row.from))
+    ])
+    const named = (id: string) => personLabel(id, people.get(id) ?? this.personNames.get(id))
     entry.coordinatorPrompt = renderCoordinatorBatch(
       messages.map((message) => {
         // A report reads as its session input does, header and guidance included.
         if (message.report) return coordinatorView(message, message.msg.turnBody?.prompt ?? message.msg.text)
         const mention = attachmentMention(message.msg.attachments)
-        return coordinatorView(message, mention ? `${message.msg.text}\n${mention}`.trim() : message.msg.text)
+        const view = coordinatorView(message, mention ? `${message.msg.text}\n${mention}`.trim() : message.msg.text)
+        return { ...view, from: named(view.from) }
       }),
       { channelId: channel, ...(channelName ? { channelName } : {}), ...(entry.webchat ? { webchat: true } : {}) },
-      threads
+      threads.map((thread) => ({
+        ...thread,
+        earlier: thread.earlier.map((row) => ({ ...row, from: named(row.from) }))
+      }))
     )
   }
 
