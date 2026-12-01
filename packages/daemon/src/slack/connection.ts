@@ -1117,6 +1117,17 @@ function sendOnlyApp(botToken: string): AppLike {
  *  inert one so a unit suite never depends on Slack being reachable. */
 export type SlackAppFactory = (opts: { token: string; appToken: string; ignoreSelf: false }) => AppLike
 
+/**
+ * Client options for Bolt's SocketModeClient. Its WebClient calls only `apps.connections.open`,
+ * and @slack/socket-mode treats a network failure there (WebAPIRequestError) as unrecoverable:
+ * once that call's own retries run out, the reconnect loop stops for good and the daemon stays
+ * deaf while looking healthy. The send queue's short `retries: 2` budget (about 30 s) must not
+ * leak in here, so a dropped network is retried until it comes back, at most a minute apart.
+ */
+export function socketModeClientOptions(base: WebClientOptions): WebClientOptions {
+  return { ...base, retryConfig: { forever: true, factor: 1.3, maxTimeout: 60_000 } }
+}
+
 /** The production socket-mode app: a real Bolt/`WebClient` pair that reaches slack.com. */
 function realSocketModeApp(o: { token: string; appToken: string; ignoreSelf: false }, boltDebug?: boolean): AppLike {
   // Route Slack API calls and WebSocket connections through HTTPS_PROXY/HTTP_PROXY when configured.
@@ -1131,7 +1142,7 @@ function realSocketModeApp(o: { token: string; appToken: string; ignoreSelf: fal
   const receiver = new SocketModeReceiver({
     appToken: o.appToken,
     ...(dispatcher ? { dispatcher } : {}),
-    installerOptions: { clientOptions },
+    installerOptions: { clientOptions: socketModeClientOptions(clientOptions) },
     ...(logLevel ? { logLevel } : {})
   })
   return new App({
