@@ -82,13 +82,14 @@ describe('SlackConnection initialization', () => {
     expect(() => new SlackConnection(deps() as any)).not.toThrow()
   })
 
-  it('applies the bounded Web API policy to the app and Socket Mode receiver', () => {
+  it('applies the bounded Web API policy to the app, and retries the Socket Mode receiver forever', () => {
     const app = (new SlackConnection(deps() as any) as any).app
     const receiverWebClient = app.receiver.client.webClient
 
     expect(app.client.retryConfig).toMatchObject({ retries: 2 })
     expect(app.client.timeout).toBe(30_000)
-    expect(receiverWebClient.retryConfig).toMatchObject({ retries: 2 })
+    // The socket's apps.connections.open retries until the network is back (slack-socket-reconnect.test.ts).
+    expect(receiverWebClient.retryConfig).toMatchObject({ forever: true, maxTimeout: 60_000 })
     expect(receiverWebClient.timeout).toBe(30_000)
   })
 

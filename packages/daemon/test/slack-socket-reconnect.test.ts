@@ -29,5 +29,5 @@ describe('Slack socket reconnect after a network drop', () => {
     )
     await expect(retrieve(new AbortController().signal)).resolves.toBe('wss://example.invalid/link')
     expect(calls).toBe(4)
-  }, 30_000)
+  })
 })
