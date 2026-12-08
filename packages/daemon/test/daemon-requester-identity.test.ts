@@ -297,7 +297,7 @@ describe('a console-made schedule run over the real control socket (BC fork)', (
         mentionedBots: [],
         isDm: false,
         cronRun: { cronId: CRON, firedAt: '2026-12-14T15:30:00.000Z' },
-        firedTrigger: 'Post the Monday heads-up.',
+        firedSchedule: { trigger: 'Post the Monday heads-up.', schedule: '30 8 * * 1', timezone: 'America/Denver' },
         ...overrides
       } as NormalizedMessage,
       integrationId: INT
@@ -328,7 +328,7 @@ describe('a console-made schedule run over the real control socket (BC fork)', (
         teamId: 'T0CHURCH',
         channel: CHANNEL,
         thread: ANCHOR,
-        schedule: { cronId: CRON, trigger: 'Post the Monday heads-up.' }
+        schedule: { cronId: CRON, trigger: 'Post the Monday heads-up.', cron: '30 8 * * 1', timezone: 'America/Denver' }
       })
       expect(result).not.toHaveProperty('userId')
     })
@@ -346,7 +346,7 @@ describe('a console-made schedule run over the real control socket (BC fork)', (
       expect(result).toBeNull()
     )
     await withCronTurn(cronEntry({ cronRun: undefined }), (result) => expect(result).toBeNull())
-    await withCronTurn(cronEntry({ firedTrigger: undefined }), (result) => expect(result).toBeNull())
+    await withCronTurn(cronEntry({ firedSchedule: undefined }), (result) => expect(result).toBeNull())
     await withCronTurn(cronEntry({ sender: { id: 'cron:another', isBot: false } }), (result) =>
       expect(result).toBeNull()
     )
@@ -386,7 +386,12 @@ describe('a console-made schedule fired through the daemon (BC fork)', () => {
           platform: 'slack',
           integrationId: INT,
           channel: CHANNEL,
-          schedule: { cronId: cron.id, trigger: 'Post the Monday heads-up.' }
+          schedule: {
+            cronId: cron.id,
+            trigger: 'Post the Monday heads-up.',
+            cron: '30 8 * * 1',
+            timezone: 'America/Denver'
+          }
         }
       })
       const result = response.result as { thread: string; userId?: string }

@@ -14165,14 +14165,16 @@ export class Daemon {
   }
 
   /** BC fork: a console-made schedule's own run, anchored in its target channel, names the schedule
-   *  and the prompt it fired with. A room the fire made, a headless or unanchored run, a hand-authored
+   *  and exactly what it fired with (prompt, cron expression, timezone). A room the fire made, a headless or unanchored run, a hand-authored
    *  schedule, or a turn that folded in anyone's message names nothing. */
   private scheduledRunIdentityFor(live: QueueEntry, ctx: SessionContext): ScheduledRunIdentity | null {
     const msg = live.msg
     const run = msg.cronRun
     if (!run || msg.roomOfCron !== undefined || msg.headless === true || msg.transcriptTs === undefined || !msg.thread)
       return null
-    if (typeof msg.firedTrigger !== 'string' || msg.firedTrigger.length === 0) return null
+    const fired = msg.firedSchedule
+    if (!fired || typeof fired.trigger !== 'string' || fired.trigger.length === 0 || typeof fired.schedule !== 'string')
+      return null
     if (msg.sender.id !== `cron:${run.cronId}` || (live.foldedMessages?.length ?? 0) > 0) return null
     const integrationId = live.integrationId ?? ctx.integrationId
     const connection = integrationId ? this.anyConnForIntegration(integrationId) : undefined
@@ -14186,7 +14188,12 @@ export class Daemon {
       ...(workspaceId ? { teamId: workspaceId } : {}),
       channel: msg.channel,
       thread: msg.thread,
-      schedule: { cronId: run.cronId, trigger: msg.firedTrigger }
+      schedule: {
+        cronId: run.cronId,
+        trigger: fired.trigger,
+        cron: fired.schedule,
+        ...(fired.timezone ? { timezone: fired.timezone } : {})
+      }
     }
   }
 
@@ -34748,7 +34755,15 @@ export class Daemon {
     const firedAtIso = new Date(firedAt).toISOString()
     const delivery =
       cron.origin === 'cp'
-        ? { ...msg, cronRun: { cronId: cron.id, firedAt: firedAtIso }, firedTrigger: cron.trigger }
+        ? {
+            ...msg,
+            cronRun: { cronId: cron.id, firedAt: firedAtIso },
+            firedSchedule: {
+              trigger: cron.trigger,
+              schedule: cron.schedule,
+              ...(cron.timezone ? { timezone: cron.timezone } : {})
+            }
+          }
         : msg
     const report = (update: Omit<CronReport, 'cronId' | 'agentId' | 'firedAt'> = {}): void =>
       this.reportCronRun(agentId, delivery, update)
