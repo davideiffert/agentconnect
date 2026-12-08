@@ -426,7 +426,7 @@ import { TranscriptRecorder, type TranscriptEvent } from './session/transcript-r
 import { TerminalOutputFolder } from './session/terminal-output-folder.js'
 import { WorkBoundary } from './messages/message-boundary.js'
 import { attachmentMention, type TransferSave } from './session/attachment-block.js'
-import { McpControlServer } from './mcp/control-server.js'
+import { McpControlServer, type RequesterIdentity, type ScheduledRunIdentity } from './mcp/control-server.js'
 import {
   COMPUTER_BROWSER_DESCRIPTORS,
   COMPUTER_BROWSER_GUIDANCE,
@@ -14133,11 +14133,13 @@ export class Daemon {
     return this.activeGateEntries.get(this.sessionKeyOf(ctx))
   }
 
-  /** Identity of the human behind the live turn. Scheduled and agent turns have no requester, and
-   *  neither has a turn that folded in a message from anyone else (or from no person at all). */
-  private requesterIdentityFor(ctx: SessionContext) {
+  /** Identity of the human behind the live turn. Agent turns have no requester, and neither has a turn
+   *  that folded in a message from anyone else (or from no person at all). A schedule's own run names
+   *  its schedule instead of a person (BC fork, below). */
+  private requesterIdentityFor(ctx: SessionContext): RequesterIdentity | ScheduledRunIdentity | null {
     const live = ctx.sessionKey ? this.activeGateEntries.get(ctx.sessionKey) : this.liveTurn(ctx)
     const msg = live?.msg
+    if (live && msg?.source === 'cron') return this.scheduledRunIdentityFor(live, ctx)
     if (!msg || msg.source !== 'user' || msg.sender.isBot || !msg.sender.id) return null
     const integrationId = live.integrationId ?? ctx.integrationId
     const head = askerOf(this.turnMessageOf(live), integrationId)
@@ -14159,6 +14161,32 @@ export class Daemon {
       userId: msg.sender.id,
       channel: msg.channel,
       thread: msg.thread || msg.msgId
+    }
+  }
+
+  /** BC fork: a console-made schedule's own run, anchored in its target channel, names the schedule
+   *  and the prompt it fired with. A room the fire made, a headless or unanchored run, a hand-authored
+   *  schedule, or a turn that folded in anyone's message names nothing. */
+  private scheduledRunIdentityFor(live: QueueEntry, ctx: SessionContext): ScheduledRunIdentity | null {
+    const msg = live.msg
+    const run = msg.cronRun
+    if (!run || msg.roomOfCron !== undefined || msg.headless === true || msg.transcriptTs === undefined || !msg.thread)
+      return null
+    if (typeof msg.firedTrigger !== 'string' || msg.firedTrigger.length === 0) return null
+    if (msg.sender.id !== `cron:${run.cronId}` || (live.foldedMessages?.length ?? 0) > 0) return null
+    const integrationId = live.integrationId ?? ctx.integrationId
+    const connection = integrationId ? this.anyConnForIntegration(integrationId) : undefined
+    const workspaceId =
+      msg.platform === 'slack' && connection && 'workspaceId' in connection
+        ? (connection as { workspaceId(): string }).workspaceId()
+        : undefined
+    return {
+      platform: msg.platform,
+      ...(integrationId ? { integrationId } : {}),
+      ...(workspaceId ? { teamId: workspaceId } : {}),
+      channel: msg.channel,
+      thread: msg.thread,
+      schedule: { cronId: run.cronId, trigger: msg.firedTrigger }
     }
   }
 
@@ -34718,7 +34746,10 @@ export class Daemon {
   private async onCronFire(agentId: string, msg: NormalizedMessage, cron: CronDef): Promise<void> {
     const firedAt = this.clock.now()
     const firedAtIso = new Date(firedAt).toISOString()
-    const delivery = cron.origin === 'cp' ? { ...msg, cronRun: { cronId: cron.id, firedAt: firedAtIso } } : msg
+    const delivery =
+      cron.origin === 'cp'
+        ? { ...msg, cronRun: { cronId: cron.id, firedAt: firedAtIso }, firedTrigger: cron.trigger }
+        : msg
     const report = (update: Omit<CronReport, 'cronId' | 'agentId' | 'firedAt'> = {}): void =>
       this.reportCronRun(agentId, delivery, update)
     await this.store.setCronLastRun(`${agentId}:${cron.id}`, firedAt, scheduleFingerprint(this.cronDefinition(cron)))

@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Daemon } from '../src/daemon.js'
 import { decodeFrames, encodeFrame, type IpcResponse } from '../src/mcp/ipc.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { buildSyntheticMessage } from '../src/scheduler/scheduler.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { WAIT } from './wait-support.js'
 
@@ -268,6 +269,129 @@ describe('trusted requester over the real control socket (BC fork)', () => {
         ok: true,
         result: { platform: 'slack', integrationId: INT, userId: 'U0ALICE', channel: DM }
       })
+    } finally {
+      rt.releaseAll()
+      await daemon.stop()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a console-made schedule run over the real control socket (BC fork)', () => {
+  const CRON = '11111111-2222-4333-8444-555555555555'
+  const ANCHOR = '1700000500.000100'
+
+  /** A live cron turn the way onCronFire + anchorTrigger leave it: anchored in its target channel. */
+  function cronEntry(overrides: Partial<NormalizedMessage> = {}): { msg: NormalizedMessage; integrationId: string } {
+    return {
+      msg: {
+        msgId: `cron:${CRON}:trace-1`,
+        traceId: randomUUID(),
+        source: 'cron',
+        platform: 'slack',
+        channel: CHANNEL,
+        thread: ANCHOR,
+        transcriptTs: ANCHOR,
+        sender: { id: `cron:${CRON}`, isBot: false },
+        text: 'Scheduled run context\n\nPost the Monday heads-up.',
+        mentionedBots: [],
+        isDm: false,
+        cronRun: { cronId: CRON, firedAt: '2026-12-14T15:30:00.000Z' },
+        firedTrigger: 'Post the Monday heads-up.',
+        ...overrides
+      } as NormalizedMessage,
+      integrationId: INT
+    }
+  }
+
+  async function withCronTurn(
+    entry: { msg: NormalizedMessage; integrationId: string; foldedMessages?: unknown[] },
+    check: (result: unknown) => void
+  ) {
+    await withLiveTurn(async ({ d, rt, key }) => {
+      // Swap the live Slack turn's gate entry for a schedule's, keeping the session the hub child is bound to.
+      const live = d.activeGateEntries.get(key)
+      d.activeGateEntries.set(key, { ...live, ...entry, foldedMessages: entry.foldedMessages ?? [] })
+      const { endpoint, token } = hubBinding(rt.sessions)
+      const response = await rpc(endpoint, token)
+      d.activeGateEntries.set(key, live)
+      expect(response.ok).toBe(true)
+      check(response.result)
+    })
+  }
+
+  it('names the schedule and the exact prompt it fired with, and no person', async () => {
+    await withCronTurn(cronEntry(), (result) => {
+      expect(result).toEqual({
+        platform: 'slack',
+        integrationId: INT,
+        teamId: 'T0CHURCH',
+        channel: CHANNEL,
+        thread: ANCHOR,
+        schedule: { cronId: CRON, trigger: 'Post the Monday heads-up.' }
+      })
+      expect(result).not.toHaveProperty('userId')
+    })
+  })
+
+  it('names nothing once anyone’s message is folded into the run', async () => {
+    const folded = { msg: slackMessage('U0BOB', '1700000500.000200', ANCHOR, 'also list mine') }
+    await withCronTurn({ ...cronEntry(), foldedMessages: [folded] }, (result) => expect(result).toBeNull())
+  })
+
+  it('names nothing for a room the fire made, an unanchored or headless run, or a hand-authored schedule', async () => {
+    await withCronTurn(cronEntry({ roomOfCron: CRON }), (result) => expect(result).toBeNull())
+    await withCronTurn(cronEntry({ transcriptTs: undefined }), (result) => expect(result).toBeNull())
+    await withCronTurn(cronEntry({ headless: true } as Partial<NormalizedMessage>), (result) =>
+      expect(result).toBeNull()
+    )
+    await withCronTurn(cronEntry({ cronRun: undefined }), (result) => expect(result).toBeNull())
+    await withCronTurn(cronEntry({ firedTrigger: undefined }), (result) => expect(result).toBeNull())
+    await withCronTurn(cronEntry({ sender: { id: 'cron:another', isBot: false } }), (result) =>
+      expect(result).toBeNull()
+    )
+  })
+})
+
+describe('a console-made schedule fired through the daemon (BC fork)', () => {
+  it('reaches the trusted child as that schedule and the prompt it fired with', async () => {
+    const root = scaffold()
+    const rt = hangingHost()
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory({ userId: BOT_USER, botId: 'B0BOT', teamId: 'T0CHURCH' }),
+      root,
+      hostFactory: () => rt.host as any
+    })
+    await daemon.start()
+    const d = daemon as any
+    try {
+      const cron = {
+        id: '11111111-2222-4333-8444-666666666666',
+        name: 'monday-heads-up',
+        schedule: '30 8 * * 1',
+        timezone: 'America/Denver',
+        trigger: 'Post the Monday heads-up.',
+        enabled: true,
+        origin: 'cp' as const,
+        target: { platform: 'slack', channel: CHANNEL, integrationId: INT }
+      }
+      const { msg } = buildSyntheticMessage(AGENT, cron, randomUUID())
+      void d.onCronFire(AGENT, msg, cron)
+      await vi.waitFor(() => expect(rt.host.prompt).toHaveBeenCalledTimes(1), WAIT)
+      const { endpoint, token } = hubBinding(rt.sessions)
+      const response = await rpc(endpoint, token)
+      expect(response).toMatchObject({
+        ok: true,
+        result: {
+          platform: 'slack',
+          integrationId: INT,
+          channel: CHANNEL,
+          schedule: { cronId: cron.id, trigger: 'Post the Monday heads-up.' }
+        }
+      })
+      const result = response.result as { thread: string; userId?: string }
+      expect(result.thread).toMatch(/^\d{10}\.\d{6}$/)
+      expect(result.userId).toBeUndefined()
     } finally {
       rt.releaseAll()
       await daemon.stop()
