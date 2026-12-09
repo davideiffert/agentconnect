@@ -13,7 +13,7 @@ import { isWindowsNamedPipe } from '../paths.js'
 export interface McpControlDeps extends OpsDeps {
   socketPath: string
   log?: Logger
-  requesterIdentityFor?: (ctx: SessionContext) => RequesterIdentity | null
+  requesterIdentityFor?: (ctx: SessionContext) => RequesterIdentity | ScheduledRunIdentity | null
 }
 
 export interface RequesterIdentity {
@@ -23,6 +23,18 @@ export interface RequesterIdentity {
   userId: string
   channel: string
   thread: string
+}
+
+/** BC fork: a console-made schedule's own anchored run. It names the schedule and exactly what fired
+ *  (prompt, cron expression, timezone), never a person; the MCP child decides what, if anything, that
+ *  run may act as. */
+export interface ScheduledRunIdentity {
+  platform: string
+  integrationId?: string
+  teamId?: string
+  channel: string
+  thread: string
+  schedule: { cronId: string; trigger: string; cron: string; timezone?: string }
 }
 
 /** The per-call ask port: the host's answers from an earlier round, and nothing else — the daemon never initiates toward the bridge. */
